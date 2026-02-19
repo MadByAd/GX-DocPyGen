@@ -1,0 +1,639 @@
+
+###############################################################################
+# GX DOCPYGEN (generate_docs)
+###############################################################################
+#
+# this simple python script will find every header file inside a defined
+# directory and will try to create an XML documentation for it to be used with
+# the godot editor, since godot does not provide an official tool for
+# converting C++ documentation to a GDScript i thought it would be nice to
+# write this simple python script after all the GDScript XML documentation
+# structure isn't really that hard
+#
+# this python may not be the most advance but it does the basic job well
+# to use it just type in the terminal:
+# py generate_docs
+#
+# copyright (c) 2026 madbyad
+# you are free to modify or redistribute this piece of software
+#
+###############################################################################
+
+from datetime import datetime
+import os
+import re
+import fnmatch
+import sys
+import time
+from pathlib import Path
+
+###############################################################################
+# START OF CONFIGURATION
+###############################################################################
+
+
+# get the current directory where this script is sitting at
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+# set the folder for where to search the header file
+# default value is "src/"
+# this will search for every header file inside src/
+FOLDER_TO_SEARCH = os.path.join(BASE_DIR, "example_cpp/")
+
+
+# set the folder for where the generated document should be stored
+# default value is "docs/"
+OUTPUT_FOLDER = os.path.join(BASE_DIR, "docs/")
+
+
+# files or folder to exclude
+# we don't need to document "register_types.h" so we added there
+# you can write "folder_name/*" which would ignore every file inside folder_name
+FILES_TO_EXCLUDE = [
+    "gdextension_docs.h",
+    "register_types.h",
+]
+
+
+# set the godot version in which the extension supports
+GODOT_VERSION = "4.4"
+
+
+
+###############################################################################
+# END OF CONFIGURATION
+###############################################################################
+
+
+## TERMINAL COLORS
+CLR_RESET   = "\033[0m"
+CLR_INFO    = "\033[94m" # Blue
+CLR_SUCCESS = "\033[92m" # Green
+CLR_WARNING = "\033[93m" # Yellow
+CLR_ERROR   = "\033[91m" # Red
+CLR_BOLD    = "\033[1m"
+
+
+def escape_xml(text):
+
+    """
+    Escape XML character to prevent documentation getting broken
+    """
+
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def find_header_files():
+
+    """
+    Find all the header files in the folder to be searched
+    """
+
+    header_files = []
+    header_extensions = ('.h', '.hpp', '.hxx', '.hh')
+
+    if not os.path.isdir(FOLDER_TO_SEARCH):
+        print(f"{CLR_ERROR}Error: '{FOLDER_TO_SEARCH}' is not a valid directory.{CLR_RESET}")
+        return []
+
+    for root, _, files in os.walk(FOLDER_TO_SEARCH):
+        for file in files:
+            if file.lower().endswith(header_extensions):
+                full_path = os.path.join(root, file)
+                header_files.append(full_path)
+
+    return header_files
+
+
+def read_header_file(filename):
+
+    """
+    Read a header file
+
+    Args:
+        filename (string): the header file name
+
+    Return:
+        the file contents line-by-line
+    """
+
+    try:
+        with open(filename, 'r', encoding='utf-8') as f:
+            content = f.read()
+        return content
+    except FileNotFoundError:
+        print(f"{CLR_ERROR}Error: File '{filename}' not found.{CLR_RESET}")
+        return []
+    except Exception as e:
+        print(f"{CLR_ERROR}An error occurred: {e}{CLR_RESET}")
+        return []
+
+
+def is_file_excluded(filepath, exclude_patterns, base_path):
+
+    """
+    Check whether the given filepath is an excluded file (no documentation should be made)
+
+    Args:
+        filepath         (string): the filepath to check
+        exclude_patterns (string): a list of patterns or files to exclude
+        basepath         (string): the file base path
+
+    Return:
+        bool: True if its excluded and False if its not
+    """
+
+    filepath = Path(filepath)
+    base_path = Path(base_path)
+
+    try:
+        relative_path = filepath.relative_to(base_path)
+    except ValueError:
+        return False
+
+    relative_path_str = str(relative_path)
+
+    for pattern in exclude_patterns:
+        if fnmatch.fnmatch(relative_path_str, pattern):
+            return True
+    return False
+
+
+def parse_documentation(lines: str):
+
+    """
+    Parse a header file and generate its XML documentation
+
+    Args:
+        lines (string): the header file content line-by-line
+    """
+
+    generated_xml_file  = '<?xml version="1.0" encoding="UTF-8" ?>\n'
+    class_name = ""
+    enums = []
+    constants = []
+    methods = []
+    members = []
+
+    begin_parsing_document = False
+    doc_lines = []
+
+    # Convert lines to an iterator
+    lines_iter = iter(lines)
+
+    # Initialize next_line outside the loop for the first iteration
+    next_line = None
+
+    # Loop through the iterator
+    for line in lines_iter:
+
+        line = line.strip()
+
+        if not begin_parsing_document:
+            if line.startswith("// godot"):
+                begin_parsing_document = True
+                doc_lines = []
+                continue
+        else:
+            if line.startswith("/**"):
+                continue
+            if line.startswith("*/"):
+
+                begin_parsing_document = False
+                next_line = next(lines_iter)
+
+                if not next_line.strip():
+                    continue
+
+                docs = generate_documentation(doc_lines, next_line.strip())
+                if docs["type"] == "class":
+                    class_name = docs["name"]
+                    generated_xml_file += docs["docs"]
+                if docs["type"] == "enum":
+                    enums.append(docs["docs"])
+                if docs["type"] == "const":
+                    constants.append(docs["docs"])
+                if docs["type"] == "method":
+                    methods.append(docs["docs"])
+                if docs["type"] == "member":
+                    members.append(docs["docs"])
+                continue
+
+            doc_lines.append(line.strip("*").strip())
+            continue
+
+    if len(methods) != 0:
+        generated_xml_file += "  <methods>\n"
+        generated_xml_file += "    " + "\n".join(methods).replace("\n", "\n    ") + "\n"
+        generated_xml_file += "  </methods>\n"
+    if len(members) != 0:
+        generated_xml_file += "  <members>\n"
+        generated_xml_file += "    " + "\n".join(members).replace("\n", "\n    ") + "\n"
+        generated_xml_file += "  </members>\n"
+    if len(constants) != 0:
+        generated_xml_file += "  <constants>\n"
+        generated_xml_file += "    " + "\n".join(constants).replace("\n", "\n    ") + "\n"
+        generated_xml_file += "  </constants>\n"
+    if len(enums) != 0:
+        generated_xml_file += "  <enumerations>\n"
+        generated_xml_file += "    " + "\n".join(enums).replace("\n", "\n    ") + "\n"
+        generated_xml_file += "  </enumerations>\n"
+
+    generated_xml_file += "</class>"
+
+    with open(OUTPUT_FOLDER + "/" + class_name + ".xml", "w") as file:
+        file.write(generated_xml_file)
+
+
+def generate_documentation(doc_lines, definition_line):
+
+    """
+    Generate a documentation depending on the definition line
+
+    Args:
+        doc_lines       (string): The C++ code documentation lines
+        definition_line (string): A C++ definition, could be a class, methods, variables, who knows?
+
+    Returns:
+        A structured data regarding what was the definition type and its documentation
+    """
+
+    # it's a class definition when there is the class keyword
+    if definition_line.startswith("class"):
+        return {
+            "type" : "class",
+            "name" : re.findall(r"class \S*", definition_line)[0].replace("class", "").strip(),
+            "docs" : generate_class_documentation(doc_lines, definition_line)
+        }
+
+    # it's an enum definition when there is the enum keyword
+    if definition_line.startswith("enum"):
+        return {
+            "type" : "enum",
+            "docs" : generate_enum_documentation(doc_lines, definition_line)
+        }
+
+    # it's an enum definition when there is the const/static const/inline static const keyword
+    if definition_line.startswith("const") or definition_line.startswith("static const") or definition_line.startswith("inline static const"):
+        return {
+            "type" : "const",
+            "docs" : generate_constant_documentation(doc_lines, definition_line)
+        }
+
+    # this can either be a function or a variable which stores an object
+    # further checking needed
+    if definition_line.endswith(");"):
+        last_open_paren_idx = definition_line.rfind('(')
+        last_eq_idx = definition_line.rfind('=')
+
+        # if there's no '(' but it ends with ');', it's likely malformed or not a method in this context.
+        if last_open_paren_idx == -1:
+            return {
+                "type": "",
+                "docs": ""
+            }
+
+        # If no '=' sign is present, it's a straightforward method (e.g., `void func();`)
+        elif last_eq_idx == -1:
+            return {
+                "type": "method",
+                "docs": generate_method_documentation(doc_lines, definition_line)
+            }
+        else:
+            # Both '(' and '=' are present, and the line ends with ');'. This is the critical distinction.
+            # Case A: Method with default argument (e.g., `double func(int a = 5);`)
+            # Case B: Member variable initialized with a constructor (e.g., `MyType var = MyType();`)
+            # if the open parentheses are behind equal sign it's probably a function
+            # if the open parentheses are after the equal sign it's probably a variable
+            if last_open_paren_idx < last_eq_idx:
+                return {
+                    "type": "method",
+                    "docs": generate_method_documentation(doc_lines, definition_line)
+                }
+            else:
+                return {
+                    "type": "member",
+                    "docs": generate_member_documentation(doc_lines, definition_line)
+                }
+
+    # if it ends with "(" its probably a multiline function definition
+    if definition_line.endswith("("):
+        return {
+            "type": "method",
+            "docs": generate_method_documentation(doc_lines, definition_line)
+        }
+
+    # if there is an equal sign its probably a variable
+    if "=" in definition_line:
+        return {
+            "type": "member",
+            "docs": generate_member_documentation(doc_lines, definition_line)
+        }
+
+    # if failed to find anything
+    #return empty
+    return {
+        "type" : "",
+        "docs" : ""
+    }
+
+
+def generate_class_documentation(doc_lines: str, definition_line: str):
+
+    """
+    Generate the documentation for a class
+
+    Args:
+        doc_lines       (string): The class C++ code documentation lines
+        definition_line (string): The C++ class definition
+
+    Returns:
+        string: The generated documentation code for the class
+    """
+
+    class_name = re.findall(r"class \S*", definition_line)[0].replace("class", "").strip()
+    class_inherits = re.findall(r":.*", definition_line)[0]
+    class_inherits = re.sub(r":.*::", "", class_inherits).strip()
+    doc_string =  "\n".join(doc_lines)
+
+    brief_description = re.findall(r"@brief(.*)", doc_string, re.MULTILINE)[0].strip()
+    description = re.sub(r"@brief(.*)", "", doc_string, flags=re.MULTILINE).split("\n")
+    index = 0
+    for description_line in description:
+        description[index] = description_line.strip()
+        index += 1
+    description = "\n".join(description).strip()
+    description = re.sub('(?<![\r\n])(\r?\n|\n?\r)(?![\r\n])', ' ', description)
+    description = description.replace("\n\n", "\n")
+
+    basestring  = '<class name="{}" inherits="{}" version="{}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">\n'
+    basestring  = basestring.format(class_name, class_inherits, GODOT_VERSION)
+    basestring += '  <brief_description>\n'
+    basestring += '    ' + escape_xml(brief_description) + '\n'
+    basestring += '  </brief_description>\n'
+    basestring += '  <description>\n'
+    basestring += '    ' + escape_xml(description.replace("\n", "\n    ")) + '\n'
+    basestring += '  </description>\n'
+
+    return basestring
+
+
+def generate_enum_documentation(doc_lines, definition_line):
+
+    """
+    Generate the documentation for class enums
+
+    Args:
+        doc_lines       (string): The enum C++ code documentation lines
+        definition_line (string): The C++ enum definition
+
+    Returns:
+        string: The generated documentation code for the class enum
+    """
+
+    doc_string =  "\n".join(doc_lines)
+
+    enum_value = 0
+    enums = []
+    enum_matches = re.findall(r"@enum(.*)", doc_string, re.MULTILINE)
+    for enum in enum_matches:
+        enum_name = enum.split(" ")[1]
+        enum_text  = '<enum_item name="{}" value="{}">\n'.format(enum_name, enum_value)
+        enum_text += '    ' + escape_xml(enum.replace(enum_name, "")).lstrip() + '\n'
+        enum_text += '</enum_item>'
+        enums.append(enum_text)
+        enum_value += 1
+
+    basestring  = '<enumeration name="{}">\n'.format(re.sub(r"\S*\s*", "", definition_line, count=1).strip(" {"))
+    basestring += '  ' + "\n".join(enums).replace("\n", "\n  ") + "\n"
+    basestring += '</enumeration>'
+
+    return basestring
+
+
+def generate_constant_documentation(doc_lines: str, definition_line: str):
+
+    """
+    Generate the documentation for class constant
+
+    Args:
+        doc_lines       (string): The constant C++ code documentation lines
+        definition_line (string): The C++ constant definition
+
+    Returns:
+        string: The generated documentation code for the class constant
+    """
+
+    constant_info = re.findall(r"(const\s*)(\S*)(\s*)(\S*)(\s*=\s*)(.*)", definition_line, re.MULTILINE)
+    keyword, var_type, type_space, var_name, assign_op, value = constant_info[0]
+
+    doc_string =  "\n".join(doc_lines)
+    description = re.sub(r"@brief(.*)", "", doc_string, flags=re.MULTILINE).split("\n")
+    index = 0
+    for description_line in description:
+        description[index] = description_line.strip()
+        index += 1
+    description = "\n".join(description).strip()
+    description = re.sub('(?<![\r\n])(\r?\n|\n?\r)(?![\r\n])', ' ', description)
+    description = description.replace("\n\n", "\n")
+
+    basestring  = '<constant name="{}" value="{}" type="{}">\n'
+    basestring  = basestring.format(
+        var_name,
+        re.sub(r"\S*\(", "", (value.replace("godot::", "").replace(");", "").replace(";", ""))),
+        var_type.replace("godot::", ""))
+    basestring += '  ' + escape_xml(description.replace("\n", "\n  ")) + "\n"
+    basestring += '</constant>'
+
+    return basestring
+
+
+def generate_member_documentation(doc_lines: str, definition_line: str):
+
+    """
+    Generate the documentation for class member (variables)
+
+    Args:
+        doc_lines       (string): The member C++ code documentation lines
+        definition_line (string): The C++ member definition
+
+    Returns:
+        string: The generated documentation code for the class member
+    """
+
+    member_info = re.findall(r"(\S*)(\s*)(\S*)(\s*)(\s*=\s*)(.*)(\;)", definition_line, re.MULTILINE)
+    var_type, type_space, var_name, name_space, assign_op, value, semicolon = member_info[0]
+
+    doc_string =  "\n".join(doc_lines)
+    description = re.sub(r"@brief(.*)", "", doc_string, flags=re.MULTILINE).split("\n")
+    index = 0
+    for description_line in description:
+        description[index] = description_line.strip()
+        index += 1
+    description = "\n".join(description).strip()
+    description = re.sub('(?<![\r\n])(\r?\n|\n?\r)(?![\r\n])', ' ', description)
+    description = description.replace("\n\n", "\n")
+
+    basestring  = '<member name="{}" type="{}" default="{}" setter="set_{}" getter="get_{}">\n'
+    basestring  = basestring.format(
+        var_name,
+        var_type.replace("godot::", ""),
+        value.replace("godot::", ""),
+        var_name,
+        var_name)
+    basestring += '  ' + escape_xml(description.replace("\n", "\n  ")) + "\n"
+    basestring += '</member>'
+
+    return basestring
+
+
+def generate_method_documentation(doc_lines: str, definition_line: str):
+
+    """
+    Generate the documentation for class methods
+
+    Args:
+        doc_lines       (string): The method C++ code documentation lines
+        definition_line (string): The C++ method definition
+
+    Returns:
+        string: The generated documentation code for the C++ method
+    """
+
+    doc_string =  "\n".join(doc_lines)
+
+    params = []
+    param_matches = re.findall(r"@param(.*)", doc_string, re.MULTILINE)
+    for param in param_matches:
+        param_type = param.split(" ")[1].replace("godot::", "")
+        param_name = param.split(" ")[2]
+        params.append('<param name="{}" type="{}" />'.format(escape_xml(param_name), param_type))
+
+    return_type = re.findall(r"@return(.*)", doc_string, re.MULTILINE)
+    if not return_type:
+        return_type = "void"
+    else:
+        return_type = return_type[0].strip()
+        return_type = return_type.split(" ", 1)[0]
+        return_type = return_type.replace("godot::", "")
+
+    description = re.sub(r"@return(.*)", "", doc_string, flags=re.MULTILINE).split("\n")
+    index = 0
+    for description_line in description:
+        description[index] = description_line.strip()
+        index += 1
+    description = "\n".join(description).strip()
+
+    description = re.sub(r"@param(.*)", "", description, flags=re.MULTILINE).split("\n")
+    index = 0
+    for description_line in description:
+        description[index] = description_line.strip()
+        index += 1
+    description = "\n".join(description).strip()
+    description = re.sub('(?<![\r\n])(\r?\n|\n?\r)(?![\r\n])', ' ', description)
+    description = description.replace("\n\n", "\n")
+
+    basestring  = '<method name="{}">\n'.format(re.findall(r"\S*\(", definition_line)[0].replace("(", ""))
+    basestring += '  <description>\n'
+    basestring += '    ' + description.replace("\n", "\n    ") + "\n"
+
+    # generate list of parameters
+    for param in param_matches:
+        param_type = param.split(" ")[1].replace("godot::", "")
+        param_name = param.split(" ")[2]
+        param_description = param.replace(f"{param_type} {param_name}", "").lstrip()
+        basestring += '    [b]{}[/b] [code]{}[/code] {}\n'.format(param_name, param_type, param_description)
+
+    return_description = re.findall(r"@return(.*)", doc_string, re.MULTILINE)
+    if not return_description:
+        return_description = "void"
+    else:
+        return_description = return_description[0].strip()
+        return_description = return_description.replace("godot::", "").replace("@return", "")
+        basestring += '    [br][b]return[/b] [code]{}[/code] {}\n'.format(return_type, return_description.split(" ", 1)[1])
+
+    basestring += '  </description>\n'
+    if (params != []):
+        basestring += '  ' + "\n".join(params).replace("\n", "\n  ") + '\n'
+    basestring += '  <return type="{}" />\n'.format(return_type)
+    basestring += '</method>'
+
+    return basestring
+
+
+def generate_xml_summary(build_date_time, build_duration, file_count, searched_folder, output_folder):
+
+    xml  = '<?xml version="1.0" encoding="UTF-8" ?>\n'
+    xml += '<summary>\n'
+    xml += '  <build_date_time>'+build_date_time+'</build_date_time>\n'
+    xml += '  <build_duration>'+build_duration+'</build_duration>\n'
+    xml += '  <header_file_count>'+file_count+'</header_file_count>\n'
+    xml += '  <folder_to_search>'+searched_folder+'</folder_to_search>\n'
+    xml += '  <output_folder>'+output_folder+'</output_folder>\n'
+    xml += '</summary>'
+
+    with open(OUTPUT_FOLDER + "/" + ".xml", "w") as file:
+        file.write(xml)
+
+
+def main():
+
+    start_time = time.time()
+
+    try:
+        os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+    except OSError as e:
+        print(f"{CLR_ERROR}Error creating folder '{OUTPUT_FOLDER}': {e}{CLR_RESET}")
+
+    now = datetime.now()
+    # Format: Day-Month-Year Hour:Minute:Second
+    date_string = now.strftime("%d-%m-%Y %H:%M:%S")
+
+    print(f"{CLR_BOLD}  ___  _  _    ____   __    ___  ____  _  _  ___  ____  __ _ ")
+    print(f" / __)( \\/ )  (    \\ /  \\  / __)(  _ \\( \\/ )/ __)(  __)(  ( \\")
+    print(f"( (_ \\ )  (    ) D ((  O )( (__  ) __/ )  /( (_ \\ ) _) /    /")
+    print(f" \\___/(_/\\_)  (____/ \\__/  \\___)(__)  (__/  \\___/(____)\\_)__){CLR_RESET}")
+
+    print("───────────────────────────────────────────────────────────────────────────────────────")
+    print("Begin documentation generation.")
+    print(f"Build Date-Time: {date_string}")
+    print(f"{CLR_INFO}Finding Header Files in: {CLR_BOLD}{FOLDER_TO_SEARCH}{CLR_RESET}")
+    print(f"{CLR_INFO}XML Documentation will be outputted to: {CLR_BOLD}{OUTPUT_FOLDER}{CLR_RESET}")
+    print("───────────────────────────────────────────────────────────────────────────────────────")
+    print("")
+
+    files = find_header_files()
+
+    if not files:
+        print(f"{CLR_WARNING}No header files found!{CLR_RESET}")
+        return
+
+    file_count = len(files)
+
+    for file in files:
+        if is_file_excluded(file, FILES_TO_EXCLUDE, FOLDER_TO_SEARCH):
+            continue
+        print(f"• Parsing File: {CLR_BOLD}{file}{CLR_RESET}")
+        parse_documentation(read_header_file(file).split("\n"))
+
+    end_time = time.time()
+    duration = end_time - start_time
+
+    print("")
+    print(f"{CLR_SUCCESS}Documentation generation complete!{CLR_RESET}")
+    print("Summary:")
+    print(f"Build Duration: {CLR_BOLD}{duration:.2f}s{CLR_RESET}")
+    print(f"Parsed Header Files: {CLR_BOLD}{file_count}{CLR_RESET}")
+    print(f"XML Documentation Output Folder: {CLR_BOLD}{OUTPUT_FOLDER}{CLR_RESET}")
+
+    generate_xml_summary(date_string, f"{duration:.2f}s", str(file_count), FOLDER_TO_SEARCH, OUTPUT_FOLDER)
+
+if __name__ == "__main__":
+
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
+
+    main()
