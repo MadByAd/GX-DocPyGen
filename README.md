@@ -1,4 +1,6 @@
 
+![Logo](./logo.png)
+
 # GX DOCPYGEN
 
 GX DOCPYGEN which is an abbreviation of GDExtension Documentation Python Generator is a simple yet effective single file python script that was to created to aid GDExtension development in writing documentation. You see, GDExtension uses XML for documentation instead of reading the C++ file, because i haven't found a tool that do this for me *(as of writing this script in 2024, but i only released it now 2026)* i wrote this simple python script that parses every header file for GDExtension documentation and convert it into an XML structure. Originally it took me just around half a day to write the script, but now that im gonna release i have made some changes and its better than the original
